@@ -1813,7 +1813,7 @@ void HourHand3(const AnimationParam& param){
   }
 }
 //-------------------------------------------------------------------------------
- void HourHand4(const AnimationParam& param){
+void HourHand4(const AnimationParam& param){
   float progress = animation4(param.progress);
   float fade = (float)minCalc/59.0;
 
