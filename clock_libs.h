@@ -74,6 +74,15 @@ const char HTML2[] PROGMEM = R"K2400(<!doctype html><html><head><meta name="appl
 #section1 button:hover{filter:brightness(.93)}
 #notice{display:block;text-align:center;margin-top:10px}
 @media(max-width:480px){main{margin:0 16px}}
+#timeSettings{display:grid;gap:14px;max-width:500px;margin:0 auto 48px}
+#timeSettings label{display:grid;gap:6px}
+#timeSettings input,#timeSettings select,#timeSettings button{box-sizing:border-box;width:100%;min-width:0;padding:10px;font:inherit;color:inherit;border:1px solid #aaa;border-radius:8px;background:white}
+#timeSettings button{cursor:pointer;color:#006e69}
+#timeSettings button:disabled{opacity:.55}
+#timeSettings .primary{background:#006e69;border-color:#006e69;color:white}
+#timeSettings .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#timeSettings [hidden]{display:none}
+#zoneHint{font-weight:normal;line-height:1.4}
 </style>
 <script>
 const el = id => document.getElementById(id);
@@ -197,7 +206,7 @@ let initialized=false;
 function render(data) {
   for (const key of ['hour','min','sec']) el(key).textContent=data[key];
   if (!initialized) {
-    for (const key of ['NTP','GMT','DST']) el(key+'textbox').value=data[key];
+    loadTimeSettings(data);
     for (const key of ['devicename','alarmOn','minAlarm','hourAlarm','dimOn','hourStartDim','hourStopDim','valueDim'])
       el(key).value=data[key];
     initialized=true;
@@ -215,7 +224,7 @@ let queue=Promise.resolve(), pending=0;
 function request(route='data', fields={}, message='') {
   pending++;
   queue=queue.then(async()=>{
-    const data=await post(route,fields);
+    const data=await post(route,initialized ? fields : {zones:1});
     const current=data || await post('data');
     if (pending===1) render(current);
     if (message || el('notice').dataset.error) el('notice').textContent=message;
@@ -244,9 +253,58 @@ document.addEventListener('DOMContentLoaded',()=>{
   request();
   setInterval(()=>{if (!pending) request();},1000);
 });
-function ntpreset(){submitSettings("ntpreset", function(data, status){if(status=="success"){alert("NTP settings reset");}else{alert("ERROR");}});el('NTPtextbox').value='time.google.com';el('GMTtextbox').value='0'; el('DSTtextbox').value='0';}
-function NTPInputValidation(){if ((el('NTPtextbox').value=="") || (el('GMTtextbox').value=="") || (el('DSTtextbox').value=="")){alert('Please complete all the fields before saving.');return false;}if ((parseFloat(el('GMTtextbox').value) > 23) || (parseFloat(el('GMTtextbox').value) < -23)){alert('GMT offset cannot be smaller than -23 or bigger than 23');return false;}if ((parseFloat(el('DSTtextbox').value) > 23) || (parseFloat(el('DSTtextbox').value) < -23)){alert('DST offset cannot be smaller than -23 or bigger than 23');return false;}return true;}
-function ntpsave(){if (NTPInputValidation()){submitSettings("ntpsave",{NTP: el('NTPtextbox').value,GMT: el('GMTtextbox').value,DST: el('DSTtextbox').value},function(data, status){if(status=="success"){alert("NTP settings saved");}else{alert("ERROR");}}); }}
+function showZone() {
+  const automatic=!!el('zone').value;
+  el('offsets').hidden=automatic;
+  el('zoneHint').textContent=automatic
+    ? 'The clock follows local daylight saving rules even when this page is closed.'
+    : 'Manual mode uses your existing GMT and daylight saving offsets.';
+}
+function loadTimeSettings(data) {
+  for (const key of ['NTP','GMT','DST']) el(key+'textbox').value=data[key];
+  const select=el('zone');
+  if (data.zones) {
+    select.length=1;
+    for (const id of data.zones) {
+      const label=id.replace(/_/g,' ').replace('/', ' / ');
+      select.add(new Option(id==='America/New_York' ? 'US Eastern / New York' : label,id));
+    }
+  }
+  select.value=data.TZ || '';
+  showZone();
+  el('timeFields').disabled=false;
+}
+function browserZone() {
+  const id=window.Intl && Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const aliases={'Asia/Calcutta':'Asia/Kolkata','Etc/UTC':'UTC','America/Detroit':'America/New_York',
+    'America/Indiana/Indianapolis':'America/New_York','Europe/Copenhagen':'Europe/Berlin'};
+  const zone=aliases[id] || id;
+  if (!Array.from(el('zone').options).some(option=>option.value===zone)) {
+    el('timeStatus').textContent='No matching zone for '+(id || 'this browser')+'. Choose a city or use manual offsets.';
+    return;
+  }
+  el('zone').value=zone;
+  showZone();
+  el('timeStatus').textContent='Selected '+id+'. Save to apply.';
+}
+async function saveTimeSettings(reset) {
+  const fields={NTP:el('NTPtextbox').value.trim(), GMT:el('GMTtextbox').value,
+                DST:el('DSTtextbox').value, TZ:el('zone').value};
+  if (!reset && (!fields.NTP || !['GMT','DST'].every(k=>fields[k] && Math.abs(Number(fields[k]))<=23))) {
+    el('timeStatus').textContent='Enter a server and offsets between -23 and 23 hours.';
+    return;
+  }
+  el('timeFields').disabled=true;
+  try {
+    await post(reset ? 'ntpreset' : 'ntpsave',reset ? {} : fields);
+    loadTimeSettings(await post('data'));
+    el('timeStatus').textContent=reset ? 'Time settings reset.' : 'Time settings saved.';
+  } catch (error) {
+    el('timeStatus').textContent='Could not confirm settings. Check the connection and reload.';
+  } finally {
+    el('timeFields').disabled=false;
+  }
+}
 function wifiInputValidation(){if ((el('SSID').value=="") || (el('password').value=="") || (el('devicename').value=="")){alert('Please complete all the fields before saving.');return false;}if ((el('SSID').value.length > 32)){alert('SSID cannot be longer than 32 characters');return false;}if ((el('password').value.length > 63)){alert('Password cannot be longer than 63 characters');return false;}if ((el('devicename').value.length > 16)){alert('Device name cannot be longer than 16 characters');return false;}var str=el('devicename').value;if (str.includes(" ")){alert('Device name cannot contains spaces');return false;}return true;}
 function wifisave(){if (wifiInputValidation()){submitSettings("wifisave",{SSID: el('SSID').value,password: el('password').value,devicename: el('devicename').value},function(data, status){if(status=="success"){alert("WLAN settings saved");}else{alert("ERROR");}});el('SSID').value='';el('password').value='';}}
 function wifireset(){submitSettings("wifireset", function(data, status){if(status=="success"){alert("WLAN settings reset");}else{alert("ERROR");}});el('SSID').value='';el('password').value=''; el('devicename').value='K2400';}
@@ -286,7 +344,26 @@ function globalreset(){submitSettings("globalreset", function(data, status){if(s
 </fieldset>
 <output id="notice" role="status"></output>
 </div>
-<div id="section2"> <div class="propertycontainer"> <p>NTP server</p><div class="textcontainer"> <span class="smalltext" >NTP server: </span> </div><div class="textboxcontainer"> <input type="text" class="textbox" id="NTPtextbox" placeholder="Enter new NTP server here"/> </div><div class="textcontainer"> <span class="smalltext" >GMT offset (hours): </span> </div><div class="textboxcontainer"> <input type="number" pattern="[0-9]+" class="textbox" id="GMTtextbox" placeholder="Enter GMT offset (hours)"/> </div><div class="textcontainer"> <span class="smalltext" >DST offset (hours): </span> </div><div class="textboxcontainer"> <input type="number" pattern="[0-9]+" class="textbox" id="DSTtextbox" placeholder="Enter DST offset (hours)"/> </div><div class="buttoncontainer"> <button class="btn" onClick="ntpsave()" type="button">SAVE</button> </div><div class="buttoncontainer"> <button class="btn" onClick="ntpreset()" type="button">RESET</button> </div></div><div class="propertycontainer"> <p>Alarm</p><div class="textcontainer"> <span class="smalltext" >Hour: </span> </div><div class="textboxcontainer"> <input type="number" pattern="[0-9]+" class="textbox" id="hourAlarm" placeholder="Enter hour"/> </div><div class="textcontainer"> <span class="smalltext" >Minutes: </span> </div><div class="textboxcontainer"> <input type="number" pattern="[0-9]+" class="textbox" id="minAlarm" placeholder="Enter minutes"/> </div><div class="textcontainer"> <span class="smalltext" >Alarm OFF/ON</span> </div><div class="slidecontainersmall"> <input type="range" style="width:25%;" min="0" max="1" value="0" class="slider grey" id="alarmOn"> </div><div class="buttoncontainer"> <button class="btn" onClick="alarmsave()" type="button">SAVE</button> </div><div class="buttoncontainer"> <button class="btn" onClick="alarmreset()" type="button">RESET</button> </div></div><div class="propertycontainer"> <p>Auto Dimming</p><div class="textcontainer"> <span class="smalltext" >Start dimming at: (hour) </span> </div><div class="textboxcontainer"> <input type="number" pattern="[0-9]+" class="textbox" id="hourStartDim" placeholder="Enter hour"/> </div><div class="textcontainer"> <span class="smalltext" >Stop dimming at: (hour) </span> </div><div class="textboxcontainer"> <input type="number" pattern="[0-9]+" class="textbox" id="hourStopDim" placeholder="Enter hour"/> </div><div class="textcontainer"> <span class="smalltext" >Dim to: </span> </div><div class="slidecontainer"> <input type="range" min="0" max="255" value="128" class="slider white" id="valueDim"> </div><div class="textcontainer"> <span class="smalltext" >Auto Dimming OFF/ON</span> </div><div class="slidecontainersmall"> <input type="range" style="width:25%;" min="0" max="1" value="0" class="slider grey" id="dimOn"> </div><div class="buttoncontainer"> <button class="btn" onClick="dimsave()" type="button">SAVE</button> </div><div class="buttoncontainer"> <button class="btn" onClick="dimreset()" type="button">RESET</button> </div></div></div><div id="section3"> <div class="propertycontainer"> <p>WLAN Settings</p><div class="textcontainer"> <span class="smalltext" >WLAN settings:</span> </div><div class="textboxcontainer"> <input type="text" class="textbox" id="SSID" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Enter SSID"/> </div><div class="textboxcontainer"> <input type="password" class="textbox" id="password" placeholder="Enter PASSWORD"/> </div><div class="textcontainer"> <span class="smalltext" >Name of your device: </span> </div><div class="textboxcontainer"> <input type="text" class="textbox" id="devicename"/> </div><div class="buttoncontainer"> <button class="btn" onClick="wifisave()" type="button">SAVE</button> </div><div class="buttoncontainer"> <button class="btn" onClick="wifireset()" type="button">RESET</button> </div></div></div><div id="section4"><div class="propertycontainersmall"> <p>Device Restart</p><div class="buttoncontainer"> <button class="btn" onClick="globalrestart()" type="button">RESTART</button> </div></div><div class="propertycontainer"> <p>Factory Defaults</p><div class="buttoncontainer"> <button class="btn" onClick="globalreset()" type="button">RESET</button> </div></div></div></article> </main> </div></body></html>)K2400";
+<div id="section2">
+<fieldset id="timeFields" disabled style="border:0;min-width:0;padding:0;margin:0">
+<div id="timeSettings">
+<label>Time zone<select id="zone" onchange="showZone();el('timeStatus').textContent='Save to apply.'">
+<option value="">Manual GMT / DST offsets</option></select></label>
+<button type="button" onclick="browserZone()">Use browser timezone</button>
+<span id="zoneHint"></span>
+<div class="pair" id="offsets">
+<label>GMT offset (hours)<input type="number" step="any" min="-23" max="23" id="GMTtextbox"></label>
+<label>DST offset (hours)<input type="number" step="any" min="-23" max="23" id="DSTtextbox"></label>
+</div>
+<label>NTP server<input type="text" id="NTPtextbox" maxlength="255" autocapitalize="none" spellcheck="false"></label>
+<div class="pair">
+<button type="button" class="primary" onclick="saveTimeSettings(false)">Save</button>
+<button type="button" onclick="saveTimeSettings(true)">Reset</button>
+</div>
+<output id="timeStatus" role="status"></output>
+</div>
+</fieldset>
+<div class="propertycontainer"> <p>Alarm</p><div class="textcontainer"> <span class="smalltext" >Hour: </span> </div><div class="textboxcontainer"> <input type="number" pattern="[0-9]+" class="textbox" id="hourAlarm" placeholder="Enter hour"/> </div><div class="textcontainer"> <span class="smalltext" >Minutes: </span> </div><div class="textboxcontainer"> <input type="number" pattern="[0-9]+" class="textbox" id="minAlarm" placeholder="Enter minutes"/> </div><div class="textcontainer"> <span class="smalltext" >Alarm OFF/ON</span> </div><div class="slidecontainersmall"> <input type="range" style="width:25%;" min="0" max="1" value="0" class="slider grey" id="alarmOn"> </div><div class="buttoncontainer"> <button class="btn" onClick="alarmsave()" type="button">SAVE</button> </div><div class="buttoncontainer"> <button class="btn" onClick="alarmreset()" type="button">RESET</button> </div></div><div class="propertycontainer"> <p>Auto Dimming</p><div class="textcontainer"> <span class="smalltext" >Start dimming at: (hour) </span> </div><div class="textboxcontainer"> <input type="number" pattern="[0-9]+" class="textbox" id="hourStartDim" placeholder="Enter hour"/> </div><div class="textcontainer"> <span class="smalltext" >Stop dimming at: (hour) </span> </div><div class="textboxcontainer"> <input type="number" pattern="[0-9]+" class="textbox" id="hourStopDim" placeholder="Enter hour"/> </div><div class="textcontainer"> <span class="smalltext" >Dim to: </span> </div><div class="slidecontainer"> <input type="range" min="0" max="255" value="128" class="slider white" id="valueDim"> </div><div class="textcontainer"> <span class="smalltext" >Auto Dimming OFF/ON</span> </div><div class="slidecontainersmall"> <input type="range" style="width:25%;" min="0" max="1" value="0" class="slider grey" id="dimOn"> </div><div class="buttoncontainer"> <button class="btn" onClick="dimsave()" type="button">SAVE</button> </div><div class="buttoncontainer"> <button class="btn" onClick="dimreset()" type="button">RESET</button> </div></div></div><div id="section3"> <div class="propertycontainer"> <p>WLAN Settings</p><div class="textcontainer"> <span class="smalltext" >WLAN settings:</span> </div><div class="textboxcontainer"> <input type="text" class="textbox" id="SSID" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Enter SSID"/> </div><div class="textboxcontainer"> <input type="password" class="textbox" id="password" placeholder="Enter PASSWORD"/> </div><div class="textcontainer"> <span class="smalltext" >Name of your device: </span> </div><div class="textboxcontainer"> <input type="text" class="textbox" id="devicename"/> </div><div class="buttoncontainer"> <button class="btn" onClick="wifisave()" type="button">SAVE</button> </div><div class="buttoncontainer"> <button class="btn" onClick="wifireset()" type="button">RESET</button> </div></div></div><div id="section4"><div class="propertycontainersmall"> <p>Device Restart</p><div class="buttoncontainer"> <button class="btn" onClick="globalrestart()" type="button">RESTART</button> </div></div><div class="propertycontainer"> <p>Factory Defaults</p><div class="buttoncontainer"> <button class="btn" onClick="globalreset()" type="button">RESET</button> </div></div></div></article> </main> </div></body></html>)K2400";
 /* 
  * Minify HTML -> https://www.willpeavy.com/minifier/
  * Escape HTML -> http://tomeko.net/online_tools/cpp_text_escape.php?lang=en
