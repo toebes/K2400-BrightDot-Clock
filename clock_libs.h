@@ -49,6 +49,7 @@ const char HTML2[] PROGMEM = R"K2400(<!doctype html><html><head><meta name="appl
 #section1 .row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:54px;border-bottom:1px solid #ddd}
 #section1 select,#section1 button,#section1 input{font:inherit;cursor:pointer}
 #mode{max-width:62%;padding:8px;border:1px solid #aaa;border-radius:8px;background:white;color:inherit}
+#dimStatus{display:block;text-align:right;font-size:14px;color:#006e69;margin-bottom:12px}#dimStatus[hidden]{display:none}
 #brightness{width:100%;accent-color:#006e69;margin:12px 0}
 #section1 summary{cursor:pointer;list-style:none}
 #section1 summary::-webkit-details-marker{display:none}
@@ -184,8 +185,14 @@ function submitSettings(route, fields, done) {
   if (typeof fields === 'function') { done=fields; fields={}; }
   post(route,fields).then(()=>done(null,'success')).catch(()=>alert('Could not apply settings.'));
 }
+let dimLevel=255;
 function showBrightness() {
-  el('percent').textContent = Math.round(el('brightness').value * 100 / 255)+'%';
+  const brightness=Number(el('brightness').value);
+  const effective=Math.floor(brightness * dimLevel / 255);
+  el('percent').textContent=Math.round(brightness * 100 / 255)+'%';
+  const note=el('dimStatus');
+  note.hidden=dimLevel===255;
+  note.textContent=note.hidden ? '' : 'Auto-dimmed to '+Math.round(effective * 100 / 255)+'%';
 }
 function invertState(on) {
   el('invert').setAttribute('aria-pressed',String(on));
@@ -212,9 +219,11 @@ function render(data) {
     initialized=true;
     el('controls').disabled=false;
   }
-  if (el('controls').contains(document.activeElement) && document.activeElement.matches('input,select')) return;
-  el('brightness').value=data.brightness;
+  dimLevel=Number(data.dimBrightness ?? 255);
+  const editing=el('controls').contains(document.activeElement) && document.activeElement.matches('input,select');
+  if (!editing) el('brightness').value=data.brightness;
   showBrightness();
+  if (editing) return;
   el('mode').value=data.mode;
   invertState(Boolean(Number(data.invert)));
   for (const key of colors)
@@ -321,6 +330,7 @@ function globalreset(){submitSettings("globalreset", function(data, status){if(s
 <fieldset id="controls" disabled>
 <label class="row" for="brightness">Brightness <output id="percent" for="brightness"></output></label>
 <input type="range" id="brightness" min="0" max="255">
+<output id="dimStatus" for="brightness" hidden></output>
 <label class="row">Display mode<select id="mode">
 <option value="0">0 - Trails</option>
 <option value="1">1 - Classic</option>
